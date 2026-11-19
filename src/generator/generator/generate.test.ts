@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { strictEqual } from 'node:assert';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dedent } from 'ts-dedent';
 import { PostgresIntrospector } from '../../introspector/dialects/postgres/postgres-introspector';
@@ -18,6 +18,7 @@ import { JsonColumnTypeNode } from '../ast/json-column-type-node';
 import { RawExpressionNode } from '../ast/raw-expression-node';
 import type { GeneratorDialect } from '../dialect';
 import { LibsqlDialect } from '../dialects/libsql/libsql-dialect';
+import { MssqlDialect } from '../dialects/mssql/mssql-dialect';
 import { MysqlDialect } from '../dialects/mysql/mysql-dialect';
 import type { PostgresDialectOptions } from '../dialects/postgres/postgres-dialect';
 import { PostgresDialect } from '../dialects/postgres/postgres-dialect';
@@ -41,6 +42,14 @@ const TESTS: Test[] = [
     connectionString: 'libsql://localhost:8080?tls=0',
     dialect: new LibsqlDialect(),
     name: 'libsql',
+  },
+  {
+    connectionString:
+      'Server=localhost,1433;Database=master;User Id=sa;Password=Password123!',
+    dialect: new MssqlDialect(),
+    // The `master` database also contains system tables.
+    generateOptions: { includePattern: 'foo_bar' },
+    name: 'mssql',
   },
   {
     connectionString: 'mysql://user:password@localhost/database',
@@ -219,10 +228,13 @@ describe(generate.name, () => {
         db,
         dialect,
       });
-      const expectedOutput = await readFile(
-        join(SNAPSHOTS_DIR, `${name}.snapshot.ts`),
-        'utf8',
-      );
+      const snapshotPath = join(SNAPSHOTS_DIR, `${name}.snapshot.ts`);
+
+      if (process.env.UPDATE_SNAPSHOTS === '1') {
+        await writeFile(snapshotPath, output);
+      }
+
+      const expectedOutput = await readFile(snapshotPath, 'utf8');
       strictEqual(output, expectedOutput);
       await db.destroy();
     }
@@ -240,25 +252,18 @@ describe(generate.name, () => {
       });
       await addExtraColumn(db);
 
-      try {
-        await generate({
+      await expect(
+        generate({
           ...baseGenerateOptions,
           ...generateOptions,
           db,
           dialect,
           outFile,
           verify: true,
-        });
-      } catch (error: unknown) {
-        if (error instanceof Error) {
-          strictEqual(
-            error.message,
-            "Generated types are not up-to-date! Use '--log-level=error' option to view the diff.",
-          );
-        } else {
-          throw error;
-        }
-      }
+        }),
+      ).rejects.toThrow(
+        "Generated types are not up-to-date! Use '--log-level=error' option to view the diff.",
+      );
 
       await db.destroy();
     }

@@ -11,6 +11,24 @@ services:
     ports:
       - 8080:8080
     restart: always
+  kysely_codegen_mssql:
+    container_name: kysely_codegen_mssql
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=Password123!
+    # Pinned, so a new cumulative update cannot break the tests unannounced.
+    image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+    platform: linux/amd64
+    ports:
+      - 1433:1433
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Password123!' -Q 'select 1' -b"]
+      interval: 5s
+      timeout: 5s
+      # SQL Server can take over a minute to start on a busy CI runner.
+      retries: 30
+      start_period: 60s
   kysely_codegen_mysql:
     container_name: kysely_codegen_mysql
     environment:
@@ -18,7 +36,7 @@ services:
       - MYSQL_PASSWORD=password
       - MYSQL_ROOT_PASSWORD=password
       - MYSQL_USER=user
-    image: mysql:latest
+    image: mysql:${MYSQL_VERSION:-latest}
     ports:
       - 3306:3306
     restart: always
@@ -34,7 +52,7 @@ services:
       - POSTGRES_DB=database
       - POSTGRES_PASSWORD=password
       - POSTGRES_USER=user
-    image: postgres:latest
+    image: postgres:${POSTGRES_VERSION:-latest}
     ports:
       - 5433:5432
     restart: always

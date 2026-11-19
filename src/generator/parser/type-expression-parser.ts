@@ -49,6 +49,14 @@ export class TypeExpressionParser {
       this.#collectTypeReferences(node.trueType, identifiers);
       this.#collectTypeReferences(node.falseType, identifiers);
     } else if (ts.isMappedTypeNode(node)) {
+      if (node.typeParameter.constraint) {
+        this.#collectTypeReferences(node.typeParameter.constraint, identifiers);
+      }
+
+      if (node.nameType) {
+        this.#collectTypeReferences(node.nameType, identifiers);
+      }
+
       if (node.type) {
         this.#collectTypeReferences(node.type, identifiers);
       }
@@ -57,8 +65,58 @@ export class TypeExpressionParser {
       this.#collectTypeReferences(node.indexType, identifiers);
     } else if (ts.isParenthesizedTypeNode(node)) {
       this.#collectTypeReferences(node.type, identifiers);
+    } else if (ts.isTypeOperatorNode(node)) {
+      // `keyof T`, `readonly T[]` and `unique symbol`:
+      this.#collectTypeReferences(node.type, identifiers);
+    } else if (ts.isOptionalTypeNode(node) || ts.isRestTypeNode(node)) {
+      this.#collectTypeReferences(node.type, identifiers);
+    } else if (ts.isTemplateLiteralTypeNode(node)) {
+      for (const span of node.templateSpans) {
+        this.#collectTypeReferences(span.type, identifiers);
+      }
+    } else if (ts.isFunctionTypeNode(node) || ts.isConstructorTypeNode(node)) {
+      this.#collectSignatureReferences(node, identifiers);
+    } else if (ts.isTypeLiteralNode(node)) {
+      for (const member of node.members) {
+        if (ts.isPropertySignature(member)) {
+          if (member.type) {
+            this.#collectTypeReferences(member.type, identifiers);
+          }
+        } else if (
+          ts.isMethodSignature(member) ||
+          ts.isCallSignatureDeclaration(member) ||
+          ts.isConstructSignatureDeclaration(member) ||
+          ts.isIndexSignatureDeclaration(member)
+        ) {
+          this.#collectSignatureReferences(member, identifiers);
+        }
+      }
     }
     // Note: We don't collect from literal types, keyword types, etc.
+  }
+
+  /** `parseDiagnostics` is not in the public typings, so a missing field counts as no errors. */
+  #hasSyntaxErrors() {
+    const { parseDiagnostics } = this.#sourceFile as unknown as {
+      parseDiagnostics?: readonly unknown[];
+    };
+
+    return (parseDiagnostics?.length ?? 0) > 0;
+  }
+
+  #collectSignatureReferences(
+    node: ts.SignatureDeclarationBase,
+    identifiers: Set<string>,
+  ): void {
+    for (const parameter of node.parameters) {
+      if (parameter.type) {
+        this.#collectTypeReferences(parameter.type, identifiers);
+      }
+    }
+
+    if (node.type) {
+      this.#collectTypeReferences(node.type, identifiers);
+    }
   }
 
   #convertTypeNode(node: ts.TypeNode): ExpressionNode {
@@ -156,7 +214,9 @@ export class TypeExpressionParser {
 
       const identifiers = new Set<string>();
       this.#collectTypeReferences(typeAlias.type, identifiers);
-      return Array.from(identifiers);
+
+      // Error recovery can leave empty names behind.
+      return Array.from(identifiers).filter((identifier) => identifier !== '');
     } catch {
       return [];
     }
@@ -192,7 +252,8 @@ export class TypeExpressionParser {
         ts.isTypeAliasDeclaration(stmt),
       );
 
-      if (!typeAlias) {
+      // Keep malformed input verbatim instead of silently repairing it.
+      if (!typeAlias || this.#hasSyntaxErrors()) {
         return new RawExpressionNode(typeExpression);
       }
 

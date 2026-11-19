@@ -1,11 +1,33 @@
 import { CamelCasePlugin, Kysely, sql } from 'kysely';
 import assert from 'node:assert';
 import { IntrospectorDialect } from './dialect';
+import { MssqlIntrospectorDialect } from './dialects/mssql/mssql-dialect';
 import { MysqlIntrospectorDialect } from './dialects/mysql/mysql-dialect';
 import { PostgresIntrospectorDialect } from './dialects/postgres/postgres-dialect';
 
+/**
+ * Drops the `kcg_it*` objects that `introspector.integration.test.ts` creates.
+ * They live in the same databases as the snapshot tests, which introspect
+ * without a filter, so leftovers from an interrupted run would break them.
+ */
+export const dropIntegrationTestObjects = async (
+  db: Kysely<any>,
+  dialect: IntrospectorDialect,
+) => {
+  if (dialect instanceof PostgresIntrospectorDialect) {
+    await sql`drop schema if exists kcg_it cascade`.execute(db);
+    await sql`drop schema if exists "KCG Mixed" cascade`.execute(db);
+  } else if (dialect instanceof MysqlIntrospectorDialect) {
+    await sql`drop view if exists kcg_it_v`.execute(db);
+    await sql`drop table if exists kcg_it_t`.execute(db);
+    await sql`drop table if exists kcg_it_other`.execute(db);
+  }
+};
+
 const down = async (db: Kysely<any>, dialect: IntrospectorDialect) => {
   assert(dialect instanceof IntrospectorDialect);
+
+  await dropIntegrationTestObjects(db, dialect);
 
   if (dialect instanceof PostgresIntrospectorDialect) {
     await sql`drop materialized view if exists foo_bar_mv;`.execute(db);
@@ -32,6 +54,10 @@ const up = async (db: Kysely<any>, dialect: IntrospectorDialect) => {
 
   await down(db, dialect);
 
+  // SQL Server has no `boolean` type.
+  const booleanType =
+    dialect instanceof MssqlIntrospectorDialect ? sql`bit` : 'boolean';
+
   if (dialect instanceof PostgresIntrospectorDialect) {
     await db.schema.createSchema('test').execute();
     await sql`create domain test.is_bool as boolean;`.execute(db);
@@ -54,11 +80,15 @@ const up = async (db: Kysely<any>, dialect: IntrospectorDialect) => {
 
   let builder = db.schema
     .createTable('foo_bar')
-    .addColumn('false', 'boolean', (col) => col.notNull())
-    .addColumn('true', 'boolean', (col) => col.notNull())
+    .addColumn('false', booleanType, (col) => col.notNull())
+    .addColumn('true', booleanType, (col) => col.notNull())
     .addColumn('overridden', sql`text`);
 
-  if (dialect instanceof MysqlIntrospectorDialect) {
+  if (dialect instanceof MssqlIntrospectorDialect) {
+    builder = builder
+      .addColumn('id', sql`int identity(1, 1)`, (col) => col.primaryKey())
+      .addColumn('user_status', sql`varchar(20)`);
+  } else if (dialect instanceof MysqlIntrospectorDialect) {
     builder = builder
       .addColumn('id', 'serial')
       .addColumn('user_status', sql`enum('CONFIRMED','UNCONFIRMED')`);

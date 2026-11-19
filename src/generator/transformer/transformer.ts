@@ -25,10 +25,18 @@ import { PostgresDialect } from '../dialects/postgres/postgres-dialect';
 import type { RuntimeEnumsStyle } from '../generator/runtime-enums-style';
 import { typeExpressionParser } from '../parser/type-expression-parser';
 import { toKyselyCamelCase } from '../utils/case-converter';
+import { compareStrings } from '../utils/compare-strings';
+import { get } from '../utils/get';
 import { GLOBAL_DEFINITIONS } from './definitions';
 import { GLOBAL_IMPORTS } from './imports';
 import type { SymbolNode } from './symbol-collection';
 import { SymbolCollection } from './symbol-collection';
+
+export type CamelCaseCollision = {
+  names: string[];
+  result: string;
+  table?: string;
+};
 
 export type ColumnOverrides = Record<string, ExpressionNode | string>;
 
@@ -58,6 +66,11 @@ type TransformContext = {
   defaultSchemas: string[];
   definitions: Definitions;
   dialect: GeneratorDialect;
+  /** Enums referenced by columns, named once all columns are transformed. */
+  enumReferences: Map<
+    string,
+    { identifiers: IdentifierNode[]; name: string; symbol: SymbolNode }
+  >;
   enums: EnumCollection;
   imports: Imports;
   metadata: DatabaseMetadata;
@@ -94,8 +107,17 @@ const POSTGRES_RANGE_TYPES = new Set([
   'tstzrange',
 ]);
 
+/**
+ * Built-in definitions and imports are keyed by their exact name, since columns
+ * refer to them by that name. Tables and database types get their own prefixed
+ * keys, so an equal id never makes two of them share one symbol.
+ */
+const getTableSymbolId = (identifier: string) => `table:${identifier}`;
+
+const getTypeSymbolId = (symbolId: string) => `type:${symbolId}`;
+
 const collectSymbol = (name: string, context: TransformContext) => {
-  const definition = context.definitions[name];
+  const definition = get(context.definitions, name);
   if (definition) {
     if (context.symbols.has(name)) {
       return;
@@ -106,7 +128,7 @@ const collectSymbol = (name: string, context: TransformContext) => {
     return;
   }
 
-  const moduleReference = context.imports[name];
+  const moduleReference = get(context.imports, name);
   if (moduleReference) {
     if (context.symbols.has(name)) {
       return;
@@ -214,6 +236,7 @@ const createContext = (options: TransformOptions): TransformContext => {
       ...options.dialect.adapter.definitions,
     },
     dialect: options.dialect,
+    enumReferences: new Map(),
     enums: options.metadata.enums,
     imports: {
       ...GLOBAL_IMPORTS,
@@ -236,7 +259,7 @@ const createDatabaseExportNode = (context: TransformContext) => {
 
   for (const table of context.metadata.tables) {
     const identifier = getTableIdentifier(table, context);
-    const symbolName = context.symbols.getName(identifier);
+    const symbolName = context.symbols.getName(getTableSymbolId(identifier));
 
     if (symbolName) {
       const value = new TableIdentifierNode(symbolName);
@@ -245,7 +268,7 @@ const createDatabaseExportNode = (context: TransformContext) => {
     }
   }
 
-  tableProperties.sort((a, b) => a.key.localeCompare(b.key));
+  tableProperties.sort((a, b) => compareStrings(a.key, b.key));
 
   const body = new ObjectExpressionNode(tableProperties);
   const argument = new InterfaceDeclarationNode(new IdentifierNode('DB'), body);
@@ -265,7 +288,7 @@ const createRuntimeEnumDefinitionNodes = (context: TransformContext) => {
   }
 
   return exportStatements.sort((a, b) => {
-    return a.argument.id.name.localeCompare(b.argument.id.name);
+    return compareStrings(a.argument.id.name, b.argument.id.name);
   });
 };
 
@@ -283,7 +306,7 @@ const createDefinitionNodes = (context: TransformContext) => {
   }
 
   return definitionNodes.sort((a, b) =>
-    a.argument.id.name.localeCompare(b.argument.id.name),
+    compareStrings(a.argument.id.name, b.argument.id.name),
   );
 };
 
@@ -316,20 +339,64 @@ const createImportNodes = (context: TransformContext) => {
     importNodes.push(new ImportStatementNode(moduleName, symbolImports!));
   }
 
-  return importNodes.sort((a, b) => a.moduleName.localeCompare(b.moduleName));
+  return importNodes.sort((a, b) => compareStrings(a.moduleName, b.moduleName));
 };
 
 const getTableIdentifier = (
   table: TableMetadata,
   context: TransformContext,
 ) => {
-  const name =
-    table.schema &&
-    context.defaultSchemas.length > 0 &&
-    !context.defaultSchemas.includes(table.schema)
-      ? `${table.schema}.${table.name}`
-      : table.name;
-  return transformName(name, context);
+  return transformName(getTableName(table, context.defaultSchemas), context);
+};
+
+const getTableName = (table: TableMetadata, defaultSchemas: string[]) => {
+  return table.schema &&
+    defaultSchemas.length > 0 &&
+    !defaultSchemas.includes(table.schema)
+    ? `${table.schema}.${table.name}`
+    : table.name;
+};
+
+/**
+ * Finds tables and columns that get the same name when camel-cased. Kysely's
+ * `CamelCasePlugin` maps all of them to the same SQL name, so only one of each
+ * group can be queried.
+ */
+export const findCamelCaseCollisions = (
+  options: Pick<TransformOptions, 'defaultSchemas' | 'dialect' | 'metadata'>,
+) => {
+  const defaultSchemas = options.defaultSchemas?.length
+    ? options.defaultSchemas
+    : options.dialect.adapter.defaultSchemas;
+  const collisions: CamelCaseCollision[] = [];
+
+  const collect = (names: string[], table?: string) => {
+    const groups = new Map<string, Set<string>>();
+
+    for (const name of names) {
+      const result = toKyselyCamelCase(name);
+      groups.set(result, (groups.get(result) ?? new Set()).add(name));
+    }
+
+    for (const [result, group] of groups) {
+      if (group.size > 1) {
+        collisions.push({ names: [...group], result, table });
+      }
+    }
+  };
+
+  collect(
+    options.metadata.tables.map((table) => getTableName(table, defaultSchemas)),
+  );
+
+  for (const table of options.metadata.tables) {
+    collect(
+      table.columns.map((column) => column.name),
+      getTableName(table, defaultSchemas),
+    );
+  }
+
+  return collisions;
 };
 
 const isPostgresRangeType = (dataType: string, context: TransformContext) => {
@@ -409,7 +476,7 @@ const transformColumnToArgs = (
   const dataType = column.dataType.toLowerCase();
 
   // Check type mapping first:
-  const mappedType = context.typeMapping?.[dataType];
+  const mappedType = get(context.typeMapping ?? {}, dataType);
 
   if (mappedType) {
     // Used as a unique identifier for the data type:
@@ -418,7 +485,7 @@ const transformColumnToArgs = (
 
     // Only apply mapping if this is a known type in the dialect:
     const isKnownType =
-      context.scalars[dataType] ||
+      get(context.scalars, dataType) ||
       context.enums.has(dataTypeId) ||
       isPostgresRangeType(dataType, context);
 
@@ -451,47 +518,77 @@ const transformColumnToArgs = (
   const enumValues = context.enums.get(dataTypeId);
 
   if (enumValues) {
-    if (context.runtimeEnums) {
-      const symbol: SymbolNode = {
-        node: new RuntimeEnumDeclarationNode(symbolId, enumValues, {
-          identifierStyle:
-            context.runtimeEnums === 'screaming-snake-case'
-              ? 'screaming-snake-case'
-              : 'kysely-pascal-case',
-        }),
-        type: 'RuntimeEnumDefinition',
-      };
-      symbol.node.id.name = context.symbols.set(symbolId, symbol);
-      const node = new IdentifierNode(symbol.node.id.name);
-      return [node];
-    }
-
-    const symbolName = context.symbols.set(symbolId, {
-      node: unionize(transformEnum(enumValues)),
-      type: 'Definition',
-    });
-    const node = new IdentifierNode(symbolName);
-    return [node];
-  }
-
-  const symbolName = context.symbols.getName(symbolId);
-
-  if (symbolName) {
-    const node = new IdentifierNode(symbolName ?? 'unknown');
-    return [node];
+    return [referenceEnum(symbolId, enumValues, context)];
   }
 
   if (column.enumValues) {
     return transformEnum(column.enumValues);
   }
 
-  const scalarNode = context.scalars[dataType];
+  const scalarNode = get(context.scalars, dataType);
 
   if (scalarNode) {
     return [scalarNode];
   }
 
   return [context.defaultScalar];
+};
+
+/**
+ * Returns an identifier for an enum type. It is named later, by
+ * `nameEnumReferences`, so that built-in definitions keep their names.
+ */
+const referenceEnum = (
+  symbolId: string,
+  enumValues: string[],
+  context: TransformContext,
+) => {
+  const id = getTypeSymbolId(symbolId);
+  let reference = context.enumReferences.get(id);
+
+  if (!reference) {
+    const symbol: SymbolNode = context.runtimeEnums
+      ? {
+          node: new RuntimeEnumDeclarationNode(symbolId, enumValues, {
+            identifierStyle:
+              context.runtimeEnums === 'screaming-snake-case'
+                ? 'screaming-snake-case'
+                : 'kysely-pascal-case',
+          }),
+          type: 'RuntimeEnumDefinition',
+        }
+      : { node: unionize(transformEnum(enumValues)), type: 'Definition' };
+
+    reference = { identifiers: [], name: symbolId, symbol };
+    context.enumReferences.set(id, reference);
+  }
+
+  // An empty name matches no definition or import while symbols are collected.
+  const identifier = new IdentifierNode('');
+  reference.identifiers.push(identifier);
+  return identifier;
+};
+
+/**
+ * Names the referenced enums. This runs after every column is transformed, so
+ * the definitions and imports that columns refer to by name have already
+ * claimed their names, and an enum such as `interval` cannot take them.
+ */
+const nameEnumReferences = (context: TransformContext) => {
+  const ids = [...context.enumReferences.keys()].sort(compareStrings);
+
+  for (const id of ids) {
+    const { identifiers, name, symbol } = context.enumReferences.get(id)!;
+    const symbolName = context.symbols.set(id, symbol, { name });
+
+    if (symbol.type === 'RuntimeEnumDefinition') {
+      symbol.node.id.name = symbolName;
+    }
+
+    for (const identifier of identifiers) {
+      identifier.name = symbolName;
+    }
+  }
 };
 
 const transformEnum = (enumValues: string[]) => {
@@ -505,23 +602,64 @@ const transformName = (name: string, context: TransformContext) => {
 const transformTables = (context: TransformContext) => {
   const tableNodes: ExportStatementNode[] = [];
 
-  for (const table of context.metadata.tables) {
-    const tableProperties: PropertyNode[] = [];
+  // Names are claimed in a fixed order, so the output does not depend on the
+  // order the database returns tables and columns in. Built-in definitions and
+  // imports claim their names first, then enums, then tables, so a database
+  // object never takes a name that a column type refers to.
+  const sortedTables = [...context.metadata.tables].sort((a, b) => {
+    return (
+      compareStrings(
+        getTableIdentifier(a, context),
+        getTableIdentifier(b, context),
+      ) ||
+      compareStrings(
+        `${a.schema ?? ''}.${a.name}`,
+        `${b.schema ?? ''}.${b.name}`,
+      )
+    );
+  });
+  const columnValues = new Map<TableMetadata, ExpressionNode[]>();
 
-    for (const column of table.columns) {
-      const key = transformName(column.name, context);
-      const value = transformColumn({ column, context, table });
-      const comment = column.comment;
-      const tableProperty = new PropertyNode(key, value, comment);
-      tableProperties.push(tableProperty);
+  for (const table of sortedTables) {
+    const values: ExpressionNode[] = [];
+    const indexedColumns = table.columns
+      .map((column, index) => ({ column, index }))
+      .sort((a, b) => compareStrings(a.column.name, b.column.name));
+
+    for (const { column, index } of indexedColumns) {
+      values[index] = transformColumn({ column, context, table });
     }
 
-    const expression = new ObjectExpressionNode(tableProperties);
+    columnValues.set(table, values);
+  }
+
+  nameEnumReferences(context);
+
+  const tableSymbolNames = new Map<TableMetadata, string>();
+
+  for (const table of sortedTables) {
     const identifier = getTableIdentifier(table, context);
-    const symbolName = context.symbols.set(identifier, { type: 'Table' });
+    tableSymbolNames.set(
+      table,
+      context.symbols.set(
+        getTableSymbolId(identifier),
+        { type: 'Table' },
+        { name: identifier },
+      ),
+    );
+  }
+
+  for (const table of context.metadata.tables) {
+    const values = columnValues.get(table)!;
+    const tableProperties = table.columns.map((column, index) => {
+      const key = transformName(column.name, context);
+      return new PropertyNode(key, values[index]!, column.comment);
+    });
+
+    const expression = new ObjectExpressionNode(tableProperties);
     const tableNode = new ExportStatementNode(
       new InterfaceDeclarationNode(
-        new TableIdentifierNode(symbolName),
+        new TableIdentifierNode(tableSymbolNames.get(table)!),
         expression,
       ),
     );
@@ -529,7 +667,7 @@ const transformTables = (context: TransformContext) => {
   }
 
   tableNodes.sort((a, b) =>
-    a.argument.id.name.localeCompare(b.argument.id.name),
+    compareStrings(a.argument.id.name, b.argument.id.name),
   );
 
   return tableNodes;

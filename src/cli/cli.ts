@@ -230,6 +230,15 @@ export class Cli {
         })
       : {};
 
+    if (
+      argv.dialect !== undefined &&
+      this.#parseDialectName(argv.dialect) === undefined
+    ) {
+      throw new RangeError(
+        `Parameter '--dialect' must have one of the following values: ${VALID_DIALECTS.join(', ')}`,
+      );
+    }
+
     const cliOptions = compact({
       camelCase: this.#parseBoolean(argv['camel-case']),
       customImports:

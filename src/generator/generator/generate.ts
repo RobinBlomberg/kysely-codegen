@@ -7,6 +7,7 @@ import { DEFAULT_OUT_FILE } from '../constants';
 import type { GeneratorDialect } from '../dialect';
 import type { Logger } from '../logger/logger';
 import type { Overrides } from '../transformer/transformer';
+import { findCamelCaseCollisions } from '../transformer/transformer';
 import { DiffChecker } from './diff-checker';
 import type { RuntimeEnumsStyle } from './runtime-enums-style';
 import type { Serializer } from './serializer';
@@ -139,6 +140,19 @@ export const serializeFromMetadata = (
   }
 
   options.logger?.debug();
+
+  if (options.camelCase) {
+    for (const { names, result, table } of findCamelCaseCollisions(options)) {
+      const list = names.map((name) => `"${name}"`).join(', ');
+      const subject = table
+        ? `Columns ${list} of "${table}"`
+        : `Tables ${list}`;
+
+      options.logger?.warn(
+        `${subject} all become "${result}" with camelCase enabled, so only one of them can be queried with the CamelCasePlugin.`,
+      );
+    }
+  }
 
   const serializer =
     options.serializer ??

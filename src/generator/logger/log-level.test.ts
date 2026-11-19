@@ -1,5 +1,15 @@
 import type { LogLevel } from './log-level';
-import { getLogLevelNumber, matchLogLevel } from './log-level';
+import { getLogLevelNumber, isValidLogLevel, matchLogLevel } from './log-level';
+
+test(isValidLogLevel.name, () => {
+  for (const level of ['silent', 'error', 'warn', 'info', 'debug']) {
+    expect(isValidLogLevel(level)).toBe(true);
+  }
+
+  for (const value of ['', 'INFO', 'verbose', undefined, null, 1]) {
+    expect(isValidLogLevel(value)).toBe(false);
+  }
+});
 
 test(getLogLevelNumber.name, () => {
   expect(getLogLevelNumber('invalid' as LogLevel)).toStrictEqual(-1);
