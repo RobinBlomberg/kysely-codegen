@@ -17,7 +17,7 @@ services:
       - ACCEPT_EULA=Y
       - MSSQL_SA_PASSWORD=Password123!
     # Pinned, so a new cumulative update cannot break the tests unannounced.
-    image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04
+    image: mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04
     platform: linux/amd64
     ports:
       - 1433:1433
