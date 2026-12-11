@@ -83,6 +83,7 @@ jobs:
         with:
           name: coverage
           path: .coverage
+          include-hidden-files: true
 
       - name: Stop databases
         if: always()
