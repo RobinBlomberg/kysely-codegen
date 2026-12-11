@@ -3,7 +3,8 @@ name: Test
 on: [push, pull_request]
 
 jobs:
-  test:
+  checks:
+    name: Static checks
     runs-on: ubuntu-latest
 
     steps:
@@ -19,15 +20,95 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      - name: Check types
+        run: pnpm check:types
+
+      - name: Lint
+        run: |
+          pnpm ci:eslint
+          pnpm ci:prettier
+
+      - name: Check circular imports, spelling and unused code
+        run: |
+          pnpm ci:circular-imports
+          pnpm ci:spelling
+          pnpm ci:unused
+
+  test:
+    name: Test (Node ${{ matrix.node }}, ${{ matrix.databases }} databases)
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: 20
+            databases: latest
+          - node: 22
+            databases: latest
+          - node: 20
+            databases: legacy
+            postgres-version: 14
+            mysql-version: 8.0
+
+    env:
+      POSTGRES_VERSION: ${{ matrix.postgres-version || 'latest' }}
+      MYSQL_VERSION: ${{ matrix.mysql-version || 'latest' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install
+
       - name: Start test databases
-        run: docker compose up -d --wait
+        run: docker compose up -d --wait --wait-timeout 300
 
-      - name: Wait for LibSQL
-        run: pnpx wait-on http://localhost:8080/health
+      - name: Wait for databases
+        run: pnpm docker:wait
 
-      - name: Run tests
-        run: pnpm test
+      - name: Run tests with coverage
+        run: pnpm test:coverage
+
+      - name: Upload coverage report
+        if: always() && matrix.node == 20 && matrix.databases == 'latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: .coverage
+          include-hidden-files: true
 
       - name: Stop databases
         if: always()
         run: docker compose down -v
+
+  test-bun:
+    name: Test (Bun)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Run Bun tests
+        run: pnpm test:bun

@@ -1,3 +1,5 @@
+import { compareStrings } from '../generator/utils/compare-strings';
+
 type EnumMap = Record<string, string[] | undefined>;
 
 export class EnumCollection {
@@ -17,7 +19,8 @@ export class EnumCollection {
 
   get(key: string) {
     return (
-      this.enums[key.toLowerCase()]?.sort((a, b) => a.localeCompare(b)) ?? null
+      this.enums[key.toLowerCase()]?.sort((a, b) => compareStrings(a, b)) ??
+      null
     );
   }
 

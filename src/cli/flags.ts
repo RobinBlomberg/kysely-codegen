@@ -1,4 +1,5 @@
 import { DEFAULT_OUT_FILE } from '../generator/constants';
+import { compareStrings } from '../generator/utils/compare-strings';
 import {
   DEFAULT_RUNTIME_ENUMS_STYLE,
   DEFAULT_URL,
@@ -141,7 +142,7 @@ export const FLAGS = [
 export const serializeFlags = (flags: Flag[]) => {
   const lines: { fullDescription: string; line: string }[] = [];
   const sortedFlags = flags.sort((a, b) => {
-    return a.longName.localeCompare(b.longName);
+    return compareStrings(a.longName, b.longName);
   });
   let maxLineLength = 0;
 

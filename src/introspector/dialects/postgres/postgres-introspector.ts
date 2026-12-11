@@ -15,9 +15,13 @@ import type { PostgresDB } from './postgres-db';
 
 export type PostgresDomainInspector = {
   rootType: string;
+  rootTypeSchema?: string;
   typeName: string;
   typeSchema: string;
 };
+
+/** Maps `<schema>.<array type name>` to the name of the element type. */
+export type PostgresArrayTypes = Map<string, string>;
 
 export type TableReference = {
   schema?: string;
@@ -47,11 +51,14 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
   }
 
   createDatabaseMetadata({
+    arrayTypes,
     domains,
     enums,
     partitions,
     tables: rawTables,
   }: {
+    /** When omitted, types whose name starts with `_` are treated as arrays. */
+    arrayTypes?: PostgresArrayTypes;
     domains: PostgresDomainInspector[];
     enums: EnumCollection;
     partitions: TableReference[];
@@ -60,16 +67,25 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
     const tables = rawTables
       .map((table): TableMetadata => {
         const columns = table.columns.map((column): ColumnMetadata => {
-          const dataType = this.getRootType(column, domains);
+          const rootType = this.getRootType(column, domains);
+          const rootTypeSchema =
+            this.#findDomain(column, domains)?.rootTypeSchema ??
+            column.dataTypeSchema;
+          const elementType = arrayTypes
+            ? arrayTypes.get(`${rootTypeSchema}.${rootType}`)
+            : rootType.startsWith('_')
+              ? rootType.slice(1)
+              : undefined;
+          const isArray = elementType !== undefined;
+          const dataType = elementType ?? rootType;
           const enumValues = enums.get(
-            `${column.dataTypeSchema ?? this.options.defaultSchemas}.${dataType}`,
+            `${rootTypeSchema ?? this.options.defaultSchemas}.${dataType}`,
           );
-          const isArray = dataType.startsWith('_');
 
           return {
             comment: column.comment ?? null,
-            dataType: isArray ? dataType.slice(1) : dataType,
-            dataTypeSchema: column.dataTypeSchema,
+            dataType,
+            dataTypeSchema: rootTypeSchema,
             enumValues,
             hasDefaultValue: column.hasDefaultValue,
             isArray,
@@ -100,23 +116,30 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
     return new DatabaseMetadata({ enums, tables });
   }
 
-  getRootType(
+  #findDomain(
     column: KyselyColumnMetaData,
     domains: PostgresDomainInspector[],
   ) {
-    const foundDomain = domains.find((domain) => {
+    return domains.find((domain) => {
       return (
         domain.typeName === column.dataType &&
         domain.typeSchema === column.dataTypeSchema
       );
     });
-    return foundDomain?.rootType ?? column.dataType;
+  }
+
+  getRootType(
+    column: KyselyColumnMetaData,
+    domains: PostgresDomainInspector[],
+  ) {
+    return this.#findDomain(column, domains)?.rootType ?? column.dataType;
   }
 
   async introspect(options: IntrospectOptions<PostgresDB>) {
-    const [tables, domains, enums, partitions, materializedViews] =
+    const [tables, arrayTypes, domains, enums, partitions, materializedViews] =
       await Promise.all([
         this.getTables(options),
+        this.introspectArrayTypes(options.db),
         this.introspectDomains(options.db),
         this.introspectEnums(options.db),
         this.introspectPartitions(options.db),
@@ -126,11 +149,41 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
     const allTables = [...tables, ...materializedViews];
 
     return this.createDatabaseMetadata({
+      arrayTypes,
       enums,
       domains,
       partitions,
       tables: allTables,
     });
+  }
+
+  /**
+   * Finds the real array types, instead of guessing from a leading `_` in the
+   * name, which a user-defined type can also have. Only the element type's own
+   * array type counts, which leaves out vector types like `int2vector`.
+   */
+  async introspectArrayTypes(db: Kysely<PostgresDB>) {
+    const result = await sql<{
+      elementName: string;
+      name: string;
+      schema: string;
+    }>`
+      select
+        n.nspname as "schema",
+        t.typname as "name",
+        e.typname as "elementName"
+      from pg_type as t
+      join pg_type as e on e.oid = t.typelem and e.typarray = t.oid
+      join pg_namespace as n on n.oid = t.typnamespace;
+    `.execute(db);
+
+    const arrayTypes: PostgresArrayTypes = new Map();
+
+    for (const row of result.rows) {
+      arrayTypes.set(`${row.schema}.${row.name}`, row.elementName);
+    }
+
+    return arrayTypes;
   }
 
   async introspectDomains(db: Kysely<PostgresDB>) {
@@ -152,13 +205,18 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
         join pg_type as t ON t.oid = dh.typbasetype
       )
 
+      -- Schema names come from pg_namespace, since a regnamespace cast to text
+      -- quotes names like "My Schema", which then never match a column's schema.
       select
         t.typname as "typeName",
-        t.typnamespace::regnamespace::text as "typeSchema",
-        bt.typname as "rootType"
+        tn.nspname as "typeSchema",
+        bt.typname as "rootType",
+        btn.nspname as "rootTypeSchema"
       from domain_hierarchy as dh
       join pg_type as t on dh.oid = t.oid
+      join pg_namespace as tn on tn.oid = t.typnamespace
       join pg_type as bt on dh.typbasetype = bt.oid
+      join pg_namespace as btn on btn.oid = bt.typnamespace
       where bt.typbasetype = 0;
     `.execute(db);
 

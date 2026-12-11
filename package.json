@@ -33,7 +33,7 @@
     "ci:unused": "knip",
     "dev": "tsx watch ./src/cli/bin.ts",
     "docker:up": "docker compose up -d --wait",
-    "docker:wait": "wait-on tcp:5433 tcp:3306 http://localhost:8080/health",
+    "docker:wait": "wait-on tcp:5433 tcp:3306 tcp:1433 http://localhost:8080/health",
     "fix": "run-s fix:*",
     "fix:eslint": "eslint --fix src",
     "fix:prettier": "prettier --write src",
@@ -43,6 +43,9 @@
     "prepublishOnly": "pnpm run ci",
     "start": "pnpm build && DATABASE_URL=postgres://user:password@localhost:5433/database node ./dist/cli/bin.js",
     "test": "vitest run --globals --fileParallelism=false --maxConcurrency=1 --maxWorkers=1 --sequence.seed=1",
+    "test:bun": "bun test ./src/introspector/dialects/kysely-bun-sqlite/test/kysely-bun-sqlite.bun-test.ts",
+    "test:coverage": "pnpm test --coverage",
+    "test:update-snapshots": "UPDATE_SNAPSHOTS=1 pnpm test src/generator/generator/generate.test.ts",
     "test:watch": "vitest watch --globals --fileParallelism=false --maxConcurrency=1 --maxWorkers=1 --sequence.seed=1",
     "upgrade": "ncu -u"
   },
@@ -74,6 +77,7 @@
     "@types/pluralize": "^0.0.33",
     "@typescript-eslint/eslint-plugin": "^8.54.0",
     "@typescript-eslint/parser": "^8.54.0",
+    "@vitest/coverage-v8": "^4.0.18",
     "better-sqlite3": "^12.6.2",
     "cspell-cli": "^9.6.0",
     "eslint": "^8.57.0",
@@ -184,6 +188,9 @@
     }
   },
   "knip": {
+    "entry": [
+      "src/**/*.bun-test.ts"
+    ],
     "ignore": [
       "src/cli/test/config-with-custom-serializer.ts",
       "src/cli/test/config.cjs",

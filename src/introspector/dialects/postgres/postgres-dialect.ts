@@ -7,6 +7,24 @@ import type { NumericParser } from './numeric-parser';
 import { DEFAULT_NUMERIC_PARSER } from './numeric-parser';
 import { PostgresIntrospector } from './postgres-introspector';
 
+const DATE_OID = 1082;
+const NUMERIC_OID = 1700;
+
+type TypeParser = (value: string) => unknown;
+
+const STRING_DATE_PARSER: TypeParser = (date) => date;
+
+const NUMERIC_PARSERS: Record<NumericParser, TypeParser | undefined> = {
+  number: Number,
+  'number-or-string': (value) => {
+    const number = Number(value);
+    return number > Number.MAX_SAFE_INTEGER || number < Number.MIN_SAFE_INTEGER
+      ? value
+      : number;
+  },
+  string: undefined,
+};
+
 type PostgresDialectOptions = {
   dateParser?: DateParser;
   defaultSchemas?: string[];
@@ -38,26 +56,29 @@ export class PostgresIntrospectorDialect extends IntrospectorDialect {
   async createKyselyDialect(options: CreateKyselyDialectOptions) {
     const { default: pg } = await import('pg');
 
+    // The parsers apply to this pool only, so they never leak into the host app
+    // or into another dialect.
+    const parsers = new Map<number, TypeParser>();
+    const numericParser =
+      NUMERIC_PARSERS[this.options.numericParser ?? DEFAULT_NUMERIC_PARSER];
+
     if (this.options.dateParser === 'string') {
-      pg.types.setTypeParser(1082, (date) => date);
+      parsers.set(DATE_OID, STRING_DATE_PARSER);
     }
 
-    if (this.options.numericParser === 'number') {
-      pg.types.setTypeParser(1700, Number);
-    } else if (this.options.numericParser === 'number-or-string') {
-      pg.types.setTypeParser(1700, (value) => {
-        const number = Number(value);
-        return number > Number.MAX_SAFE_INTEGER ||
-          number < Number.MIN_SAFE_INTEGER
-          ? value
-          : number;
-      });
+    if (numericParser) {
+      parsers.set(NUMERIC_OID, numericParser);
     }
 
     return new KyselyPostgresDialect({
       pool: new pg.Pool({
         connectionString: options.connectionString,
         ssl: options.ssl ? { rejectUnauthorized: false } : false,
+        types: {
+          getTypeParser: (oid, format) => {
+            return parsers.get(oid) ?? pg.types.getTypeParser(oid, format);
+          },
+        },
       }),
     });
   }

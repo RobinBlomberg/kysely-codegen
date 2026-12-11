@@ -35,6 +35,8 @@ export * from './generator/dialect';
 export * from './generator/dialects/kysely-bun-sqlite/kysely-bun-sqlite-dialect';
 export * from './generator/dialects/libsql/libsql-adapter';
 export * from './generator/dialects/libsql/libsql-dialect';
+export * from './generator/dialects/mssql/mssql-adapter';
+export * from './generator/dialects/mssql/mssql-dialect';
 export * from './generator/dialects/mysql/mysql-adapter';
 export * from './generator/dialects/mysql/mysql-dialect';
 export * from './generator/dialects/postgres/postgres-adapter';
