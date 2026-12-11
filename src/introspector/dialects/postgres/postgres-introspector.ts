@@ -67,10 +67,10 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
     const tables = rawTables
       .map((table): TableMetadata => {
         const columns = table.columns.map((column): ColumnMetadata => {
-          const domain = this.#findDomain(column, domains);
-          const rootType = domain?.rootType ?? column.dataType;
+          const rootType = this.getRootType(column, domains);
           const rootTypeSchema =
-            domain?.rootTypeSchema ?? column.dataTypeSchema;
+            this.#findDomain(column, domains)?.rootTypeSchema ??
+            column.dataTypeSchema;
           const elementType = arrayTypes
             ? arrayTypes.get(`${rootTypeSchema}.${rootType}`)
             : rootType.startsWith('_')

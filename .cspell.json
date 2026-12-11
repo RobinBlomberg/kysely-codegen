@@ -18,6 +18,7 @@
     "Blomberg",
     "bpchar",
     "bytea",
+    "citext",
     "codegen",
     "codegenrc",
     "confkey",
