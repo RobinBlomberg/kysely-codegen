@@ -119,25 +119,43 @@ describe('symbol name collisions', () => {
     });
   });
 
+  describe('enums', () => {
+    it('should claim names in the order of the columns that first use them', () => {
+      const output = generate(
+        [
+          {
+            columns: [column('b', 'other_foo'), column('a', 'foo', 'other')],
+            name: 'items',
+            schema: 'public',
+          },
+        ],
+        { enums: { 'other.foo': ['x'], 'public.other_foo': ['y'] } },
+      );
+
+      expect(output).toContain('  a: OtherFoo2;');
+      expect(output).toContain('  b: OtherFoo;');
+    });
+  });
+
   describe('tables', () => {
     // Changing this order would silently swap the types behind existing names:
-    it('should claim names in code-unit order, as earlier versions did', () => {
+    it('should claim names in the order the introspector returns tables', () => {
       const output = generate(
-        ['user_account', 'user-account', 'UserAccount'].map((name) => ({
+        ['user_account', 'UserAccount', 'user-account'].map((name) => ({
           columns: [column('id', 'int4', 'pg_catalog')],
           name,
           schema: 'public',
         })),
       );
 
-      expect(output).toContain('  UserAccount: UserAccount;');
-      expect(output).toContain('  "user-account": UserAccount2;');
-      expect(output).toContain('  user_account: UserAccount3;');
+      expect(output).toContain('  user_account: UserAccount;');
+      expect(output).toContain('  UserAccount: UserAccount2;');
+      expect(output).toContain('  "user-account": UserAccount3;');
     });
   });
 
   // As in earlier versions, each table claims the enums it is the first to use,
-  // then its own name, in code-unit order of the tables:
+  // then its own name, in the order the introspector returns tables:
   describe('tables and enums', () => {
     // Possible in Postgres when both schemas are default schemas.
     it('should declare both when they have exactly the same id', () => {
@@ -170,13 +188,13 @@ describe('symbol name collisions', () => {
       const output = generate(
         [
           {
-            columns: [column('state', 'status')],
-            name: 'users',
+            columns: [column('id', 'int4', 'pg_catalog')],
+            name: 'Status',
             schema: 'public',
           },
           {
-            columns: [column('id', 'int4', 'pg_catalog')],
-            name: 'Status',
+            columns: [column('state', 'status')],
+            name: 'users',
             schema: 'public',
           },
         ],

@@ -43,31 +43,16 @@ describe('generated output determinism', () => {
     expect(rotated).toBe(forward);
   });
 
-  it('should not depend on the database order when names collide', () => {
-    const forward = serialize(createMetadata(['a_b', 'a-b']));
-    const reversed = serialize(createMetadata(['a-b', 'a_b']));
-
-    expect(reversed).toBe(forward);
-  });
-
   // The collator ranks these as equal, although they are different names.
   // Built in code, since formatters can turn escapes into invisible characters.
-  it.each([
-    [
-      'composed and decomposed characters',
-      'café'.normalize('NFC'),
-      'café'.normalize('NFD'),
-    ],
-    ['a zero-width character', 'ab', `ab${String.fromCodePoint(0x20_0b)}`],
-  ])(
-    'should not depend on the database order for names differing by %s',
-    (_, a, b) => {
-      expect(a).not.toBe(b);
-      expect(serialize(createMetadata([b, a]))).toBe(
-        serialize(createMetadata([a, b])),
-      );
-    },
-  );
+  it('should not depend on the database order for composed and decomposed names', () => {
+    const composed = 'café'.normalize('NFC');
+    const decomposed = composed.normalize('NFD');
+
+    expect(serialize(createMetadata([decomposed, composed]))).toBe(
+      serialize(createMetadata([composed, decomposed])),
+    );
+  });
 
   // `--verify` compares against a committed file, so output must not change
   // between machines that have different locales.

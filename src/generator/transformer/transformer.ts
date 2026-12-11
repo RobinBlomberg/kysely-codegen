@@ -25,7 +25,7 @@ import { PostgresDialect } from '../dialects/postgres/postgres-dialect';
 import type { RuntimeEnumsStyle } from '../generator/runtime-enums-style';
 import { typeExpressionParser } from '../parser/type-expression-parser';
 import { toKyselyCamelCase } from '../utils/case-converter';
-import { compareCodeUnits, compareStrings } from '../utils/compare-strings';
+import { compareStrings } from '../utils/compare-strings';
 import { get } from '../utils/get';
 import { GLOBAL_DEFINITIONS } from './definitions';
 import { GLOBAL_IMPORTS } from './imports';
@@ -596,42 +596,32 @@ const transformName = (name: string, context: TransformContext) => {
 };
 
 const transformTables = (context: TransformContext) => {
-  // Code-unit order is the order PostgreSQL and SQLite return tables in, so
-  // colliding names keep the suffixes that earlier versions gave them:
-  const tables = context.metadata.tables
-    .map((table) => ({ identifier: getTableIdentifier(table, context), table }))
-    .sort((a, b) => {
-      return (
-        compareCodeUnits(a.identifier, b.identifier) ||
-        compareCodeUnits(
-          `${a.table.schema ?? ''}.${a.table.name}`,
-          `${b.table.schema ?? ''}.${b.table.name}`,
-        )
-      );
-    })
-    .map(({ identifier, table }) => {
-      const knownEnumCount = context.enumReferences.size;
-      const properties = table.columns.map((column) => {
-        const key = transformName(column.name, context);
-        const value = transformColumn({ column, context, table });
-        return new PropertyNode(key, value, column.comment);
-      });
-      const firstUsedEnumIds = [...context.enumReferences.keys()].slice(
-        knownEnumCount,
-      );
-
-      return { firstUsedEnumIds, identifier, properties };
+  const tables = context.metadata.tables.map((table) => {
+    const knownEnumCount = context.enumReferences.size;
+    const properties = table.columns.map((column) => {
+      const key = transformName(column.name, context);
+      const value = transformColumn({ column, context, table });
+      return new PropertyNode(key, value, column.comment);
     });
+    const firstUsedEnumIds = [...context.enumReferences.keys()].slice(
+      knownEnumCount,
+    );
+
+    return { firstUsedEnumIds, properties, table };
+  });
 
   // Built-in definitions and imports have now claimed their names, so a database
-  // object never takes a name that a column type refers to. Then, as in earlier
-  // versions, each table claims the enums it is the first to use, then its name:
+  // object never takes a name that a column type refers to. The rest is claimed
+  // in the order the introspector returns tables, as in earlier versions, so that
+  // colliding names keep their suffixes: each table claims the enums it is the
+  // first to use, then its own name.
   return tables
-    .map(({ firstUsedEnumIds, identifier, properties }) => {
-      for (const id of firstUsedEnumIds.sort(compareCodeUnits)) {
+    .map(({ firstUsedEnumIds, properties, table }) => {
+      for (const id of firstUsedEnumIds) {
         nameEnumReference(id, context);
       }
 
+      const identifier = getTableIdentifier(table, context);
       const name = context.symbols.set(
         getTableSymbolId(identifier),
         { type: 'Table' },

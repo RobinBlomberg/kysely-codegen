@@ -1,9 +1,5 @@
 const COLLATOR = new Intl.Collator('en');
 
-export const compareCodeUnits = (a: string, b: string) => {
-  return a < b ? -1 : a > b ? 1 : 0;
-};
-
 /**
  * Compares strings with a fixed locale so that generated output does not depend
  * on the locale of the machine it is generated on.
@@ -13,5 +9,5 @@ export const compareCodeUnits = (a: string, b: string) => {
  * Those ties are broken by code unit, so a sort never falls back on input order.
  */
 export const compareStrings = (a: string, b: string) => {
-  return COLLATOR.compare(a, b) || compareCodeUnits(a, b);
+  return COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 };
