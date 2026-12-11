@@ -164,6 +164,17 @@ describe('kysely-codegen binary', () => {
       expect(result.stdout).toContain('OnlyInEnv');
       expect(result.stdout).not.toContain('Person');
     });
+
+    it('should accept a dialect alias', async () => {
+      const result = await run([
+        `--url=${databasePath}`,
+        '--dialect=sqlite3',
+        '--print',
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('export interface Person {');
+    });
   });
 
   describe('--verify', () => {

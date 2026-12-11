@@ -126,6 +126,14 @@ describe('Cli.parseOptions', () => {
       }
     });
 
+    it('should accept common aliases for dialects', () => {
+      expect(parse(['--dialect=mariadb']).dialect).toBe('mysql');
+      expect(parse(['--dialect=pg']).dialect).toBe('postgres');
+      expect(parse(['--dialect=postgresql']).dialect).toBe('postgres');
+      expect(parse(['--dialect=sqlite3']).dialect).toBe('sqlite');
+      expect(parse(['--dialect=sqlserver']).dialect).toBe('mssql');
+    });
+
     it('should reject an unknown CLI dialect', () => {
       expect(() => parse(['--dialect=oracle'])).toThrow(
         new RangeError(
@@ -133,6 +141,7 @@ describe('Cli.parseOptions', () => {
         ),
       );
       expect(() => parse(['--dialect'])).toThrow(RangeError);
+      expect(() => parse(['--dialect=constructor'])).toThrow(RangeError);
       expect(() => parse(['--dialect=oracle'], { dialect: 'mysql' })).toThrow(
         RangeError,
       );

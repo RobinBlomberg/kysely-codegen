@@ -23,6 +23,15 @@ type ParsedMinimistArgs = {
   _: string[];
 };
 
+// Names that other tools commonly use for these dialects:
+const DIALECT_ALIASES = new Map<string, DialectName>([
+  ['mariadb', 'mysql'],
+  ['pg', 'postgres'],
+  ['postgresql', 'postgres'],
+  ['sqlite3', 'sqlite'],
+  ['sqlserver', 'mssql'],
+]);
+
 const compact = <T extends Record<string, unknown>>(object: T) => {
   return Object.fromEntries(
     Object.entries(object).filter(([, value]) => value !== undefined),
@@ -112,7 +121,9 @@ export class Cli {
   }
 
   #parseDialectName(input: any): DialectName | undefined {
-    const result = dialectNameSchema.safeParse(input);
+    const result = dialectNameSchema.safeParse(
+      DIALECT_ALIASES.get(input) ?? input,
+    );
     return result.success ? result.data : undefined;
   }
 
@@ -230,10 +241,9 @@ export class Cli {
         })
       : {};
 
-    if (
-      argv.dialect !== undefined &&
-      this.#parseDialectName(argv.dialect) === undefined
-    ) {
+    const dialect = this.#parseDialectName(argv.dialect);
+
+    if (argv.dialect !== undefined && dialect === undefined) {
       throw new RangeError(
         `Parameter '--dialect' must have one of the following values: ${VALID_DIALECTS.join(', ')}`,
       );
@@ -247,7 +257,7 @@ export class Cli {
           : undefined,
       dateParser: this.#parseDateParser(argv['date-parser']),
       defaultSchemas: this.#parseStringArray(argv['default-schema']),
-      dialect: this.#parseDialectName(argv.dialect),
+      dialect,
       domains: this.#parseBoolean(argv.domains),
       envFile: this.#parseString(argv['env-file']),
       excludePattern: this.#parseString(argv['exclude-pattern']),
@@ -277,24 +287,12 @@ export class Cli {
       ? undefined
       : (cliOptions.outFile ?? configOptions.outFile);
 
-    const generateOptions = {
+    return {
       ...configOptions,
       ...cliOptions,
       ...(logLevel === undefined ? {} : { logLevel }),
       ...(outFile === undefined ? {} : { outFile }),
     };
-
-    if (
-      generateOptions.dialect &&
-      !VALID_DIALECTS.includes(generateOptions.dialect)
-    ) {
-      const dialectValues = VALID_DIALECTS.join(', ');
-      throw new RangeError(
-        `Parameter '--dialect' must have one of the following values: ${dialectValues}`,
-      );
-    }
-
-    return generateOptions;
   }
 
   async run(options?: { argv?: string[]; config?: Record<string, unknown> }) {

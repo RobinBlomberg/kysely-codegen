@@ -228,6 +228,8 @@ kysely-codegen --default-schema=public --default-schema=hidden
 
 Set the SQL dialect. (values: `postgres`/`mysql`/`sqlite`/`mssql`/`libsql`/`bun-sqlite`/`kysely-bun-sqlite`/`worker-bun-sqlite`)
 
+The aliases `mariadb`, `pg`, `postgresql`, `sqlite3` and `sqlserver` are also accepted.
+
 #### --env-file [value] <!-- omit from toc -->
 
 Specify the path to an environment file to use.
