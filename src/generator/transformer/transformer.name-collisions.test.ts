@@ -17,6 +17,7 @@ const generate = (
     defaultSchemas?: string[];
     enums?: Record<string, string[]>;
     runtimeEnums?: boolean | RuntimeEnumsStyle;
+    singularize?: boolean;
   },
 ) => {
   const output = serializeFromMetadata({
@@ -27,6 +28,7 @@ const generate = (
       tables,
     }),
     runtimeEnums: options?.runtimeEnums,
+    singularize: options?.singularize,
   });
 
   // Keep declarations and properties, which is what these tests are about.
@@ -138,6 +140,22 @@ describe('symbol name collisions', () => {
   });
 
   describe('reserved names', () => {
+    it('should give the name of a global to a singularized table when no column uses the global', () => {
+      const output = generate(
+        [
+          {
+            columns: [column('id', 'int4', 'pg_catalog')],
+            name: 'dates',
+            schema: 'public',
+          },
+        ],
+        { singularize: true },
+      );
+
+      expect(output).toContain('export interface Date {');
+      expect(output).toContain('  dates: Date;');
+    });
+
     it('should give the name of a global to a table when no column uses the global', () => {
       const output = generate([
         {
@@ -149,6 +167,28 @@ describe('symbol name collisions', () => {
 
       expect(output).toContain('export interface Date {');
       expect(output).toContain('  date: Date;');
+    });
+
+    it('should not let a singularized table shadow a global that a column uses', () => {
+      const output = generate(
+        [
+          {
+            columns: [column('id', 'int4', 'pg_catalog')],
+            name: 'dates',
+            schema: 'public',
+          },
+          {
+            columns: [column('at', 'timestamptz', 'pg_catalog')],
+            name: 'events',
+            schema: 'public',
+          },
+        ],
+        { singularize: true },
+      );
+
+      expect(output).toContain('export type Timestamp = ColumnType<Date, ');
+      expect(output).toContain('export interface Date2 {');
+      expect(output).toContain('  dates: Date2;');
     });
 
     it('should not let a table shadow a global that a column uses', () => {

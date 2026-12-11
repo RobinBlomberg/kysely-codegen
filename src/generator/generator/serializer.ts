@@ -20,6 +20,10 @@ import type { StatementNode } from '../ast/statement-node';
 import type { UnionExpressionNode } from '../ast/union-expression-node';
 import type { GeneratorDialect } from '../dialect';
 import { transform, type Overrides } from '../transformer/transformer';
+import {
+  GLOBAL_TYPE_NAMES,
+  getReferencedTypeNames,
+} from '../transformer/type-references';
 import { toPascalCase, toScreamingSnakeCase } from '../utils/case-converter';
 import { compareStrings } from '../utils/compare-strings';
 import type { RuntimeEnumsStyle } from './runtime-enums-style';
@@ -115,6 +119,23 @@ export class TypeScriptSerializer implements Serializer {
         tableIds.push(node.argument.id.name);
       } else {
         taken.add(node.argument.id.name);
+      }
+    }
+
+    const referencedNames = new Set(
+      nodes.flatMap((node) => {
+        return node.type === 'ExportStatement' &&
+          node.argument.type !== 'RuntimeEnumDeclaration'
+          ? getReferencedTypeNames(node.argument.body)
+          : [];
+      }),
+    );
+
+    // The transformer only gives a table the name of a global that the types don't
+    // refer to, so a reference with a table's name refers to that table:
+    for (const name of GLOBAL_TYPE_NAMES) {
+      if (referencedNames.has(name) && !tableIds.includes(name)) {
+        taken.add(name);
       }
     }
 

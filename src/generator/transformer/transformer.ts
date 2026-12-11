@@ -31,6 +31,7 @@ import { GLOBAL_DEFINITIONS } from './definitions';
 import { GLOBAL_IMPORTS } from './imports';
 import type { SymbolNode } from './symbol-collection';
 import { SymbolCollection } from './symbol-collection';
+import { GLOBAL_TYPE_NAMES, getReferencedTypeNames } from './type-references';
 
 export type CamelCaseCollision = {
   names: string[];
@@ -92,9 +93,6 @@ export type TransformOptions = {
   typeMapping?: Record<string, string>;
 };
 
-// Globals that generated types refer to, which a table or enum must not shadow:
-const GLOBAL_TYPE_NAMES = new Set(['Buffer', 'Date']);
-
 const POSTGRES_RANGE_TYPES = new Set([
   'datemultirange',
   'daterange',
@@ -153,61 +151,8 @@ const collectSymbols = (
   node: ExpressionNode | TemplateNode,
   context: TransformContext,
 ) => {
-  switch (node.type) {
-    case 'ArrayExpression':
-      collectSymbols(node.values, context);
-      break;
-    case 'ExtendsClause':
-      collectSymbols(node.extendsType, context);
-      collectSymbols(node.trueType, context);
-      collectSymbols(node.falseType, context);
-      break;
-    case 'GenericExpression': {
-      collectSymbol(node.name, context);
-
-      for (const arg of node.args) {
-        collectSymbols(arg, context);
-      }
-
-      break;
-    }
-    case 'Identifier':
-      collectSymbol(node.name, context);
-      break;
-    case 'InferClause':
-      break;
-    case 'Literal':
-      break;
-    case 'MappedType':
-      collectSymbols(node.value, context);
-      break;
-    case 'ObjectExpression':
-      for (const property of node.properties) {
-        collectSymbols(property.value, context);
-      }
-
-      break;
-    case 'RawExpression': {
-      // Use TypeScript AST parser to extract all type identifiers from the expression
-      // This properly handles complex cases like "JSONColumnType<CustomType>"
-      // and correctly identifies all referenced types
-      const typeIdentifiers = typeExpressionParser.extractTypeIdentifiers(
-        node.expression,
-      );
-      for (const identifier of typeIdentifiers) {
-        collectSymbol(identifier, context);
-      }
-      break;
-    }
-    case 'Template':
-      collectSymbols(node.expression, context);
-      break;
-    case 'UnionExpression':
-      for (const arg of node.args) {
-        collectSymbols(arg, context);
-      }
-
-      break;
+  for (const name of getReferencedTypeNames(node)) {
+    collectSymbol(name, context);
   }
 };
 
