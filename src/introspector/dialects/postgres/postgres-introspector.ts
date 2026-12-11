@@ -85,7 +85,7 @@ export class PostgresIntrospector extends Introspector<PostgresDB> {
           return {
             comment: column.comment ?? null,
             dataType,
-            dataTypeSchema: column.dataTypeSchema,
+            dataTypeSchema: rootTypeSchema,
             enumValues,
             hasDefaultValue: column.hasDefaultValue,
             isArray,

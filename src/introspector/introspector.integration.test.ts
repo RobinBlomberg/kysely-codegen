@@ -352,10 +352,16 @@ describe('PostgreSQL introspection', () => {
       db,
     );
     await sql`create domain "KCG Mixed"."Int List" as integer[]`.execute(db);
+    // Same name as the enum that `"Mood Domain"` is based on:
+    await sql`create type "KCG Mixed".mood as enum ('x', 'y')`.execute(db);
+    await sql`create domain "KCG Mixed"."Mood Domain" as kcg_it.mood`.execute(
+      db,
+    );
     await sql`
       create table "KCG Mixed"."Domains" (
         "positive" "KCG Mixed"."Positive",
-        "list" "KCG Mixed"."Int List"
+        "list" "KCG Mixed"."Int List",
+        "mood" "KCG Mixed"."Mood Domain"
       )
     `.execute(db);
     await sql`create table kcg_it.parent (id int) partition by range (id)`.execute(
@@ -528,6 +534,17 @@ describe('PostgreSQL introspection', () => {
     const metadata = await introspect();
 
     expect(column(metadata, 't', 'positive')?.dataType).toBe('int4');
+  });
+
+  it('should resolve a domain to the enum in the schema of its root type', async () => {
+    const output = await generate({
+      db,
+      dialect: getDialect('postgres'),
+      includePattern: 'KCG Mixed.Domains',
+      outFile: null,
+    });
+
+    expect(output).toMatch(/^ {2}mood: KcgItMood \| null;$/m);
   });
 
   it('should resolve domains in a schema whose name needs quoting', async () => {
