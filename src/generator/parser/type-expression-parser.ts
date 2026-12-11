@@ -14,85 +14,14 @@ import { UnionExpressionNode } from '../ast/union-expression-node';
 export class TypeExpressionParser {
   #sourceFile!: ts.SourceFile;
 
-  #collectTypeReferences(node: ts.TypeNode, identifiers: Set<string>): void {
+  #collectTypeReferences(node: ts.Node, identifiers: Set<string>): void {
     if (ts.isTypeReferenceNode(node)) {
-      const typeName = node.typeName.getText(this.#sourceFile);
-      identifiers.add(typeName);
-
-      // Also collect type arguments:
-      if (node.typeArguments) {
-        for (const arg of node.typeArguments) {
-          this.#collectTypeReferences(arg, identifiers);
-        }
-      }
-    } else if (ts.isUnionTypeNode(node)) {
-      for (const type of node.types) {
-        this.#collectTypeReferences(type, identifiers);
-      }
-    } else if (ts.isIntersectionTypeNode(node)) {
-      for (const type of node.types) {
-        this.#collectTypeReferences(type, identifiers);
-      }
-    } else if (ts.isArrayTypeNode(node)) {
-      this.#collectTypeReferences(node.elementType, identifiers);
-    } else if (ts.isTupleTypeNode(node)) {
-      for (const element of node.elements) {
-        if (ts.isNamedTupleMember(element)) {
-          this.#collectTypeReferences(element.type, identifiers);
-        } else {
-          this.#collectTypeReferences(element, identifiers);
-        }
-      }
-    } else if (ts.isConditionalTypeNode(node)) {
-      this.#collectTypeReferences(node.checkType, identifiers);
-      this.#collectTypeReferences(node.extendsType, identifiers);
-      this.#collectTypeReferences(node.trueType, identifiers);
-      this.#collectTypeReferences(node.falseType, identifiers);
-    } else if (ts.isMappedTypeNode(node)) {
-      if (node.typeParameter.constraint) {
-        this.#collectTypeReferences(node.typeParameter.constraint, identifiers);
-      }
-
-      if (node.nameType) {
-        this.#collectTypeReferences(node.nameType, identifiers);
-      }
-
-      if (node.type) {
-        this.#collectTypeReferences(node.type, identifiers);
-      }
-    } else if (ts.isIndexedAccessTypeNode(node)) {
-      this.#collectTypeReferences(node.objectType, identifiers);
-      this.#collectTypeReferences(node.indexType, identifiers);
-    } else if (ts.isParenthesizedTypeNode(node)) {
-      this.#collectTypeReferences(node.type, identifiers);
-    } else if (ts.isTypeOperatorNode(node)) {
-      // `keyof T`, `readonly T[]` and `unique symbol`:
-      this.#collectTypeReferences(node.type, identifiers);
-    } else if (ts.isOptionalTypeNode(node) || ts.isRestTypeNode(node)) {
-      this.#collectTypeReferences(node.type, identifiers);
-    } else if (ts.isTemplateLiteralTypeNode(node)) {
-      for (const span of node.templateSpans) {
-        this.#collectTypeReferences(span.type, identifiers);
-      }
-    } else if (ts.isFunctionTypeNode(node) || ts.isConstructorTypeNode(node)) {
-      this.#collectSignatureReferences(node, identifiers);
-    } else if (ts.isTypeLiteralNode(node)) {
-      for (const member of node.members) {
-        if (ts.isPropertySignature(member)) {
-          if (member.type) {
-            this.#collectTypeReferences(member.type, identifiers);
-          }
-        } else if (
-          ts.isMethodSignature(member) ||
-          ts.isCallSignatureDeclaration(member) ||
-          ts.isConstructSignatureDeclaration(member) ||
-          ts.isIndexSignatureDeclaration(member)
-        ) {
-          this.#collectSignatureReferences(member, identifiers);
-        }
-      }
+      identifiers.add(node.typeName.getText(this.#sourceFile));
     }
-    // Note: We don't collect from literal types, keyword types, etc.
+
+    ts.forEachChild(node, (child) => {
+      this.#collectTypeReferences(child, identifiers);
+    });
   }
 
   /** `parseDiagnostics` is not in the public typings, so a missing field counts as no errors. */
@@ -102,21 +31,6 @@ export class TypeExpressionParser {
     };
 
     return (parseDiagnostics?.length ?? 0) > 0;
-  }
-
-  #collectSignatureReferences(
-    node: ts.SignatureDeclarationBase,
-    identifiers: Set<string>,
-  ): void {
-    for (const parameter of node.parameters) {
-      if (parameter.type) {
-        this.#collectTypeReferences(parameter.type, identifiers);
-      }
-    }
-
-    if (node.type) {
-      this.#collectTypeReferences(node.type, identifiers);
-    }
   }
 
   #convertTypeNode(node: ts.TypeNode): ExpressionNode {

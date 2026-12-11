@@ -2,6 +2,8 @@ import type { Adapter } from '../adapter';
 import { ArrayExpressionNode } from '../ast/array-expression-node';
 import type { ExpressionNode } from '../ast/expression-node';
 import { IdentifierNode } from '../ast/identifier-node';
+import { GLOBAL_DEFINITIONS } from '../transformer/definitions';
+import { SymbolCollection } from '../transformer/symbol-collection';
 import { KyselyBunSqliteAdapter } from './kysely-bun-sqlite/kysely-bun-sqlite-adapter';
 import { LibsqlAdapter } from './libsql/libsql-adapter';
 import { MssqlAdapter } from './mssql/mssql-adapter';
@@ -210,6 +212,26 @@ describe('adapter defaults', () => {
       if (!builtIns.has(name)) {
         expect(adapter.definitions).toHaveProperty(name);
       }
+    }
+  });
+});
+
+// Columns claim these names in database order, so a name that symbol naming changes
+// could collide with another one and get a suffix that depends on that order:
+describe('adapter definition names', () => {
+  it.each([
+    ['PostgreSQL', new PostgresAdapter()],
+    ['MySQL', new MysqlAdapter()],
+    ['MSSQL', new MssqlAdapter()],
+    ['SQLite', new SqliteAdapter()],
+    ['libSQL', new LibsqlAdapter()],
+    ['Bun SQLite', new KyselyBunSqliteAdapter()],
+  ])('%s should keep every definition name unchanged', (_name, adapter) => {
+    const symbols = new SymbolCollection();
+    const definitions = { ...GLOBAL_DEFINITIONS, ...adapter.definitions };
+
+    for (const [name, node] of Object.entries(definitions)) {
+      expect(symbols.set(name, { node, type: 'Definition' })).toBe(name);
     }
   });
 });

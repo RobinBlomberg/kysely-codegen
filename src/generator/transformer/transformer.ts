@@ -600,77 +600,48 @@ const transformName = (name: string, context: TransformContext) => {
 };
 
 const transformTables = (context: TransformContext) => {
-  const tableNodes: ExportStatementNode[] = [];
+  const tables = context.metadata.tables.map((table) => ({
+    identifier: getTableIdentifier(table, context),
+    properties: table.columns.map((column) => {
+      const key = transformName(column.name, context);
+      const value = transformColumn({ column, context, table });
+      return new PropertyNode(key, value, column.comment);
+    }),
+    table,
+  }));
 
   // Names are claimed in a fixed order, so the output does not depend on the
   // order the database returns tables and columns in. Built-in definitions and
-  // imports claim their names first, then enums, then tables, so a database
-  // object never takes a name that a column type refers to.
-  const sortedTables = [...context.metadata.tables].sort((a, b) => {
+  // imports claim their names while columns are transformed, then enums, then
+  // tables, so a database object never takes a name that a column type refers to.
+  nameEnumReferences(context);
+
+  tables.sort((a, b) => {
     return (
+      compareStrings(a.identifier, b.identifier) ||
       compareStrings(
-        getTableIdentifier(a, context),
-        getTableIdentifier(b, context),
-      ) ||
-      compareStrings(
-        `${a.schema ?? ''}.${a.name}`,
-        `${b.schema ?? ''}.${b.name}`,
+        `${a.table.schema ?? ''}.${a.table.name}`,
+        `${b.table.schema ?? ''}.${b.table.name}`,
       )
     );
   });
-  const columnValues = new Map<TableMetadata, ExpressionNode[]>();
 
-  for (const table of sortedTables) {
-    const values: ExpressionNode[] = [];
-    const indexedColumns = table.columns
-      .map((column, index) => ({ column, index }))
-      .sort((a, b) => compareStrings(a.column.name, b.column.name));
-
-    for (const { column, index } of indexedColumns) {
-      values[index] = transformColumn({ column, context, table });
-    }
-
-    columnValues.set(table, values);
-  }
-
-  nameEnumReferences(context);
-
-  const tableSymbolNames = new Map<TableMetadata, string>();
-
-  for (const table of sortedTables) {
-    const identifier = getTableIdentifier(table, context);
-    tableSymbolNames.set(
-      table,
-      context.symbols.set(
+  return tables
+    .map(({ identifier, properties }) => {
+      const name = context.symbols.set(
         getTableSymbolId(identifier),
         { type: 'Table' },
         { name: identifier },
-      ),
-    );
-  }
+      );
 
-  for (const table of context.metadata.tables) {
-    const values = columnValues.get(table)!;
-    const tableProperties = table.columns.map((column, index) => {
-      const key = transformName(column.name, context);
-      return new PropertyNode(key, values[index]!, column.comment);
-    });
-
-    const expression = new ObjectExpressionNode(tableProperties);
-    const tableNode = new ExportStatementNode(
-      new InterfaceDeclarationNode(
-        new TableIdentifierNode(tableSymbolNames.get(table)!),
-        expression,
-      ),
-    );
-    tableNodes.push(tableNode);
-  }
-
-  tableNodes.sort((a, b) =>
-    compareStrings(a.argument.id.name, b.argument.id.name),
-  );
-
-  return tableNodes;
+      return new ExportStatementNode(
+        new InterfaceDeclarationNode(
+          new TableIdentifierNode(name),
+          new ObjectExpressionNode(properties),
+        ),
+      );
+    })
+    .sort((a, b) => compareStrings(a.argument.id.name, b.argument.id.name));
 };
 
 const unionize = (args: ExpressionNode[]) => {
