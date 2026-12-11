@@ -92,6 +92,9 @@ export type TransformOptions = {
   typeMapping?: Record<string, string>;
 };
 
+// Globals that generated types refer to, which a table or enum must not shadow:
+const GLOBAL_TYPE_NAMES = new Set(['Buffer', 'Date']);
+
 const POSTGRES_RANGE_TYPES = new Set([
   'datemultirange',
   'daterange',
@@ -108,9 +111,9 @@ const POSTGRES_RANGE_TYPES = new Set([
 ]);
 
 /**
- * Built-in definitions and imports are keyed by their exact name, since columns
- * refer to them by that name. Tables and database types get their own prefixed
- * keys, so an equal id never makes two of them share one symbol.
+ * Built-in definitions, imports and reserved names are keyed by their exact name,
+ * since columns refer to them by that name. Tables and database types get their own
+ * prefixed keys, so an equal id never makes two of them share one symbol.
  */
 const getTableSymbolId = (identifier: string) => `table:${identifier}`;
 
@@ -138,6 +141,11 @@ const collectSymbol = (name: string, context: TransformContext) => {
       node: moduleReference,
       type: 'ModuleReference',
     });
+    return;
+  }
+
+  if (GLOBAL_TYPE_NAMES.has(name)) {
+    context.symbols.set(name, { type: 'Reserved' });
   }
 };
 
@@ -249,7 +257,7 @@ const createContext = (options: TransformOptions): TransformContext => {
     scalars: {
       ...options.dialect.adapter.scalars,
     },
-    symbols: new SymbolCollection(),
+    symbols: new SymbolCollection({ entries: [['DB', { type: 'Reserved' }]] }),
     typeMapping: options.typeMapping,
   };
 };
@@ -610,11 +618,11 @@ const transformTables = (context: TransformContext) => {
     return { firstUsedEnumIds, properties, table };
   });
 
-  // Built-in definitions and imports have now claimed their names, so a database
-  // object never takes a name that a column type refers to. The rest is claimed
-  // in the order the introspector returns tables, as in earlier versions, so that
-  // colliding names keep their suffixes: each table claims the enums it is the
-  // first to use, then its own name.
+  // Built-in definitions, imports and globals have now claimed their names, so a
+  // database object never takes a name that a column type refers to. The rest is
+  // claimed in the order the introspector returns tables, as in earlier versions,
+  // so that colliding names keep their suffixes: each table claims the enums it is
+  // the first to use, then its own name.
   return tables
     .map(({ firstUsedEnumIds, properties, table }) => {
       for (const id of firstUsedEnumIds) {

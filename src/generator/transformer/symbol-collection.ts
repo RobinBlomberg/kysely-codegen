@@ -19,6 +19,7 @@ type SymbolNameMap = Record<string, string | undefined>;
 export type SymbolNode =
   | { node: ExpressionNode | TemplateNode; type: 'Definition' }
   | { node: ModuleReferenceNode; type: 'ModuleReference' }
+  | { type: 'Reserved' }
   | { node: RuntimeEnumDeclarationNode; type: 'RuntimeEnumDefinition' }
   | { node: LiteralNode<string>; type: 'RuntimeEnumMember' }
   | { type: 'Table' };
@@ -26,6 +27,7 @@ export type SymbolNode =
 export type SymbolType =
   | 'Definition'
   | 'ModuleReference'
+  | 'Reserved'
   | 'RuntimeEnumDefinition'
   | 'RuntimeEnumMember'
   | 'Table';

@@ -137,6 +137,54 @@ describe('symbol name collisions', () => {
     });
   });
 
+  describe('reserved names', () => {
+    it('should give the name of a global to a table when no column uses the global', () => {
+      const output = generate([
+        {
+          columns: [column('id', 'int4', 'pg_catalog')],
+          name: 'date',
+          schema: 'public',
+        },
+      ]);
+
+      expect(output).toContain('export interface Date {');
+      expect(output).toContain('  date: Date;');
+    });
+
+    it('should not let a table shadow a global that a column uses', () => {
+      const output = generate([
+        {
+          columns: [column('id', 'int4', 'pg_catalog')],
+          name: 'date',
+          schema: 'public',
+        },
+        {
+          columns: [column('at', 'timestamptz', 'pg_catalog')],
+          name: 'events',
+          schema: 'public',
+        },
+      ]);
+
+      expect(output).toContain('export type Timestamp = ColumnType<Date, ');
+      expect(output).toContain('export interface Date2 {');
+      expect(output).toContain('  date: Date2;');
+    });
+
+    it('should not let a table take the name of the database interface', () => {
+      const output = generate([
+        {
+          columns: [column('id', 'int4', 'pg_catalog')],
+          name: 'DB',
+          schema: 'public',
+        },
+      ]);
+
+      expect(output).toContain('export interface DB2 {');
+      expect(output).toContain('export interface DB {');
+      expect(output).toContain('  DB: DB2;');
+    });
+  });
+
   describe('tables', () => {
     // Changing this order would silently swap the types behind existing names:
     it('should claim names in the order the introspector returns tables', () => {
