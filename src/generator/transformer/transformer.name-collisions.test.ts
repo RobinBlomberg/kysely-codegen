@@ -119,30 +119,26 @@ describe('symbol name collisions', () => {
     });
   });
 
-  describe('tables and enums', () => {
-    it('should give an enum precedence over a table with a similar name', () => {
+  describe('tables', () => {
+    // Changing this order would silently swap the types behind existing names:
+    it('should claim names in code-unit order, as earlier versions did', () => {
       const output = generate(
-        [
-          {
-            columns: [column('id', 'int4', 'pg_catalog')],
-            name: 'Status',
-            schema: 'public',
-          },
-          {
-            columns: [column('state', 'status')],
-            name: 'users',
-            schema: 'public',
-          },
-        ],
-        { enums: { 'public.status': ['a', 'b'] } },
+        ['user_account', 'user-account', 'UserAccount'].map((name) => ({
+          columns: [column('id', 'int4', 'pg_catalog')],
+          name,
+          schema: 'public',
+        })),
       );
 
-      expect(output).toContain('export type Status = "a" | "b";');
-      expect(output).toContain('export interface Status2 {');
-      expect(output).toContain('  state: Status;');
-      expect(output).toContain('  Status: Status2;');
+      expect(output).toContain('  UserAccount: UserAccount;');
+      expect(output).toContain('  "user-account": UserAccount2;');
+      expect(output).toContain('  user_account: UserAccount3;');
     });
+  });
 
+  // As in earlier versions, each table claims the enums it is the first to use,
+  // then its own name, in code-unit order of the tables:
+  describe('tables and enums', () => {
     // Possible in Postgres when both schemas are default schemas.
     it('should declare both when they have exactly the same id', () => {
       const output = generate(
@@ -164,10 +160,51 @@ describe('symbol name collisions', () => {
         },
       );
 
+      expect(output).toContain('export interface Status {');
+      expect(output).toContain('export type Status2 = "a" | "b";');
+      expect(output).toContain('  state: Status2;');
+      expect(output).toContain('  status: Status;');
+    });
+
+    it('should give the name to a table that comes before the first table using the enum', () => {
+      const output = generate(
+        [
+          {
+            columns: [column('state', 'status')],
+            name: 'users',
+            schema: 'public',
+          },
+          {
+            columns: [column('id', 'int4', 'pg_catalog')],
+            name: 'Status',
+            schema: 'public',
+          },
+        ],
+        { enums: { 'public.status': ['a', 'b'] } },
+      );
+
+      expect(output).toContain('export interface Status {');
+      expect(output).toContain('export type Status2 = "a" | "b";');
+      expect(output).toContain('  state: Status2;');
+      expect(output).toContain('  Status: Status;');
+    });
+
+    it('should give the name to an enum that the table itself uses', () => {
+      const output = generate(
+        [
+          {
+            columns: [column('state', 'status')],
+            name: 'Status',
+            schema: 'public',
+          },
+        ],
+        { enums: { 'public.status': ['a', 'b'] } },
+      );
+
       expect(output).toContain('export type Status = "a" | "b";');
       expect(output).toContain('export interface Status2 {');
       expect(output).toContain('  state: Status;');
-      expect(output).toContain('  status: Status2;');
+      expect(output).toContain('  Status: Status2;');
     });
   });
 });

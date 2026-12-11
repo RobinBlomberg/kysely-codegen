@@ -25,7 +25,7 @@ import { PostgresDialect } from '../dialects/postgres/postgres-dialect';
 import type { RuntimeEnumsStyle } from '../generator/runtime-enums-style';
 import { typeExpressionParser } from '../parser/type-expression-parser';
 import { toKyselyCamelCase } from '../utils/case-converter';
-import { compareStrings } from '../utils/compare-strings';
+import { compareCodeUnits, compareStrings } from '../utils/compare-strings';
 import { get } from '../utils/get';
 import { GLOBAL_DEFINITIONS } from './definitions';
 import { GLOBAL_IMPORTS } from './imports';
@@ -536,7 +536,7 @@ const transformColumnToArgs = (
 
 /**
  * Returns an identifier for an enum type. It is named later, by
- * `nameEnumReferences`, so that built-in definitions keep their names.
+ * `nameEnumReference`, so that built-in definitions keep their names.
  */
 const referenceEnum = (
   symbolId: string,
@@ -570,24 +570,20 @@ const referenceEnum = (
 };
 
 /**
- * Names the referenced enums. This runs after every column is transformed, so
- * the definitions and imports that columns refer to by name have already
- * claimed their names, and an enum such as `interval` cannot take them.
+ * Names a referenced enum. This runs after every column is transformed, so the
+ * definitions and imports that columns refer to by name have already claimed
+ * their names, and an enum such as `interval` cannot take them.
  */
-const nameEnumReferences = (context: TransformContext) => {
-  const ids = [...context.enumReferences.keys()].sort(compareStrings);
+const nameEnumReference = (id: string, context: TransformContext) => {
+  const { identifiers, name, symbol } = context.enumReferences.get(id)!;
+  const symbolName = context.symbols.set(id, symbol, { name });
 
-  for (const id of ids) {
-    const { identifiers, name, symbol } = context.enumReferences.get(id)!;
-    const symbolName = context.symbols.set(id, symbol, { name });
+  if (symbol.type === 'RuntimeEnumDefinition') {
+    symbol.node.id.name = symbolName;
+  }
 
-    if (symbol.type === 'RuntimeEnumDefinition') {
-      symbol.node.id.name = symbolName;
-    }
-
-    for (const identifier of identifiers) {
-      identifier.name = symbolName;
-    }
+  for (const identifier of identifiers) {
+    identifier.name = symbolName;
   }
 };
 
@@ -600,34 +596,42 @@ const transformName = (name: string, context: TransformContext) => {
 };
 
 const transformTables = (context: TransformContext) => {
-  const tables = context.metadata.tables.map((table) => ({
-    identifier: getTableIdentifier(table, context),
-    properties: table.columns.map((column) => {
-      const key = transformName(column.name, context);
-      const value = transformColumn({ column, context, table });
-      return new PropertyNode(key, value, column.comment);
-    }),
-    table,
-  }));
+  // Code-unit order is the order PostgreSQL and SQLite return tables in, so
+  // colliding names keep the suffixes that earlier versions gave them:
+  const tables = context.metadata.tables
+    .map((table) => ({ identifier: getTableIdentifier(table, context), table }))
+    .sort((a, b) => {
+      return (
+        compareCodeUnits(a.identifier, b.identifier) ||
+        compareCodeUnits(
+          `${a.table.schema ?? ''}.${a.table.name}`,
+          `${b.table.schema ?? ''}.${b.table.name}`,
+        )
+      );
+    })
+    .map(({ identifier, table }) => {
+      const knownEnumCount = context.enumReferences.size;
+      const properties = table.columns.map((column) => {
+        const key = transformName(column.name, context);
+        const value = transformColumn({ column, context, table });
+        return new PropertyNode(key, value, column.comment);
+      });
+      const firstUsedEnumIds = [...context.enumReferences.keys()].slice(
+        knownEnumCount,
+      );
 
-  // Names are claimed in a fixed order, so the output does not depend on the
-  // order the database returns tables and columns in. Built-in definitions and
-  // imports claim their names while columns are transformed, then enums, then
-  // tables, so a database object never takes a name that a column type refers to.
-  nameEnumReferences(context);
+      return { firstUsedEnumIds, identifier, properties };
+    });
 
-  tables.sort((a, b) => {
-    return (
-      compareStrings(a.identifier, b.identifier) ||
-      compareStrings(
-        `${a.table.schema ?? ''}.${a.table.name}`,
-        `${b.table.schema ?? ''}.${b.table.name}`,
-      )
-    );
-  });
-
+  // Built-in definitions and imports have now claimed their names, so a database
+  // object never takes a name that a column type refers to. Then, as in earlier
+  // versions, each table claims the enums it is the first to use, then its name:
   return tables
-    .map(({ identifier, properties }) => {
+    .map(({ firstUsedEnumIds, identifier, properties }) => {
+      for (const id of firstUsedEnumIds.sort(compareCodeUnits)) {
+        nameEnumReference(id, context);
+      }
+
       const name = context.symbols.set(
         getTableSymbolId(identifier),
         { type: 'Table' },
