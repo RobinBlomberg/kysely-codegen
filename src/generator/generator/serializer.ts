@@ -99,8 +99,9 @@ export class TypeScriptSerializer implements Serializer {
    */
   #createTableNames(nodes: StatementNode[]) {
     const names = new Map<string, string>();
+    const singularize = this.singularize;
 
-    if (!this.singularize) {
+    if (!singularize) {
       return names;
     }
 
@@ -139,8 +140,22 @@ export class TypeScriptSerializer implements Serializer {
       }
     }
 
-    for (const id of tableIds) {
-      const base = toPascalCase(this.singularize(id)) || id;
+    const tables = tableIds.map((id) => {
+      return { base: toPascalCase(singularize(id)) || id, id };
+    });
+
+    // Tables that are already singular claim their names first, so that adding a
+    // plural table never renames them:
+    const orderedTables = [
+      ...tables.filter(({ base, id }) => {
+        return base === id;
+      }),
+      ...tables.filter(({ base, id }) => {
+        return base !== id;
+      }),
+    ];
+
+    for (const { base, id } of orderedTables) {
       let name = base;
       let suffix = 2;
 

@@ -293,6 +293,22 @@ describe('generated output for unusual schemas', () => {
       expect(compileErrors(output)).toEqual([]);
     });
 
+    it('should give a singularized name to the table that already has it', () => {
+      const output = generate({
+        metadata: {
+          tables: [
+            { columns: [text('a')], name: 'people' },
+            { columns: [text('b')], name: 'person' },
+          ],
+        },
+        serializer: { singularize: true },
+      });
+
+      expect(output).toMatch(/^ {2}people: Person2;$/m);
+      expect(output).toMatch(/^ {2}person: Person;$/m);
+      expect(compileErrors(output)).toEqual([]);
+    });
+
     it('should not let a column comment terminate the doc comment early', () => {
       const output = generate({
         metadata: {
